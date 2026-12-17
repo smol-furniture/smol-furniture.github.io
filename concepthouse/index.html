@@ -293,14 +293,17 @@ try {
     // 新しく出る部材を少し上から降ろす（2026-12-17：開始から 2 秒ごとに重ねる）
     const DROP = box.getSize(new THREE.Vector3()).length() * 0.06, DUR = 700;
     let anim = [], animOn = false, playT = null;
+    // 切り替えの間も AO 込みで描く（雛形は止まってから 150ms 後に AO を足すので、部材と陰が 2 拍子で出ていた）
+    function full() { try { draw(true); } catch (e) { /* 読み込み中は最後の draw(true) に任せる */ } }
     function finishAnim() { anim.forEach(a => { a.o.position.y = a.y0; }); anim = []; }
     function animate() {
       const now = performance.now(); let live = false;
       anim.forEach(a => { const t = Math.min(1, (now - a.t0) / DUR), e = 1 - Math.pow(1 - t, 3);
         a.o.position.y = a.y0 + DROP * (1 - e); if (t < 1) live = true; });
       renderer.shadowMap.needsUpdate = true;
+      if (!live) { finishAnim(); animOn = false; }
+      full();
       if (live) requestAnimationFrame(animate);
-      else { finishAnim(); animOn = false; try { moving = false; kick(); } catch (e) {} }
     }
     function setStep(i, drop) {
       finishAnim();
@@ -313,8 +316,8 @@ try {
       note.textContent = cfg.steps[i].note || '';
       renderer.shadowMap.needsUpdate = true;
       if (anim.length) { anim.forEach(a => { a.o.position.y = a.y0 + DROP; });
-        if (!animOn) { animOn = true; try { moving = true; kick(); } catch (e) {} requestAnimationFrame(animate); } }
-      try { kick(); } catch (e) { /* 読み込み中（描画の準備前）は最後の draw(true) に任せる */ }
+        if (!animOn) { animOn = true; requestAnimationFrame(animate); } }
+      full();
     }
     function stopPlay() { if (playT) { clearTimeout(playT); playT = null; } pb.setAttribute('aria-pressed', 'false'); }
     function play() {   // 枠組みだけから始めて、2 秒ごとに一段ずつ重ねる
