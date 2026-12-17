@@ -227,16 +227,43 @@ try {
     gltf.scene.traverse(o => { const id = o.userData && o.userData.id; if (id) (byId[id] = byId[id] || []).push(o); });
     const wrap = document.getElementById('steps'), row = wrap.querySelector('.row'), note = wrap.querySelector('.note');
     const btns = cfg.steps.map((s, i) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = s.label;
-      b.addEventListener('click', () => setStep(i)); row.appendChild(b); return b; });
-    function setStep(i) {
-      const hide = new Set(cfg.steps[i].hide);
-      Object.keys(cfg.cats).forEach(k => cfg.cats[k].forEach(id => (byId[id] || []).forEach(o => { o.visible = !hide.has(k); })));
+      b.addEventListener('click', () => { stopPlay(); setStep(i, false); }); row.appendChild(b); return b; });
+    const pb = document.createElement('button'); pb.type = 'button'; pb.textContent = '▶ 組み立て';
+    pb.addEventListener('click', () => play()); row.appendChild(pb);
+    // 新しく出る部材を少し上から降ろす（2026-12-17：開始から 2 秒ごとに重ねる）
+    const DROP = box.getSize(new THREE.Vector3()).length() * 0.06, DUR = 700;
+    let anim = [], animOn = false, playT = null;
+    function finishAnim() { anim.forEach(a => { a.o.position.y = a.y0; }); anim = []; }
+    function animate() {
+      const now = performance.now(); let live = false;
+      anim.forEach(a => { const t = Math.min(1, (now - a.t0) / DUR), e = 1 - Math.pow(1 - t, 3);
+        a.o.position.y = a.y0 + DROP * (1 - e); if (t < 1) live = true; });
+      renderer.shadowMap.needsUpdate = true;
+      if (live) requestAnimationFrame(animate);
+      else { finishAnim(); animOn = false; try { moving = false; kick(); } catch (e) {} }
+    }
+    function setStep(i, drop) {
+      finishAnim();
+      const hide = new Set(cfg.steps[i].hide), t0 = performance.now();
+      Object.keys(cfg.cats).forEach(k => cfg.cats[k].forEach(id => (byId[id] || []).forEach(o => {
+        const v = !hide.has(k);
+        if (drop && v && !o.visible) anim.push({ o, y0: o.position.y, t0 });
+        o.visible = v; })));
       btns.forEach((b, j) => b.setAttribute('aria-pressed', j === i ? 'true' : 'false'));
       note.textContent = cfg.steps[i].note || '';
       renderer.shadowMap.needsUpdate = true;
+      if (anim.length) { anim.forEach(a => { a.o.position.y = a.y0 + DROP; });
+        if (!animOn) { animOn = true; try { moving = true; kick(); } catch (e) {} requestAnimationFrame(animate); } }
       try { kick(); } catch (e) { /* 読み込み中（描画の準備前）は最後の draw(true) に任せる */ }
     }
-    wrap.hidden = false; setStep(0);
+    function stopPlay() { if (playT) { clearTimeout(playT); playT = null; } pb.setAttribute('aria-pressed', 'false'); }
+    function play() {   // 枠組みだけから始めて、2 秒ごとに一段ずつ重ねる
+      stopPlay(); pb.setAttribute('aria-pressed', 'true');
+      let k = cfg.steps.length - 1; setStep(k, false);
+      const next = () => { k--; setStep(k, true); if (k > 0) playT = setTimeout(next, 2000); else stopPlay(); };
+      playT = setTimeout(next, 2000);
+    }
+    wrap.hidden = false; play();
     window.__setStep = setStep;
   }
   // 床の影（形の真下に、影だけを受ける床を置く）
