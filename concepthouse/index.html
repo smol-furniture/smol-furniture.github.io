@@ -69,6 +69,7 @@ const COARSE = matchMedia('(pointer: coarse)').matches;   // スマホ・タブ�
 const PR = Math.min(devicePixelRatio, COARSE ? 1.25 : 1.5);
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(PR);
+let curPR = PR;   // 今の細かさ（動かしている間は下げることがある。2026-12-18）
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.shadowMap.enabled = true;
@@ -302,8 +303,8 @@ try {
         a.o.position.y = a.y0 + DROP * (1 - e); if (t < 1) live = true; });
       renderer.shadowMap.needsUpdate = true;
       if (!live) { finishAnim(); animOn = false; }
-      full();
-      if (live) requestAnimationFrame(animate);
+      // 落ちている間は AO なしの軽い描き方、止まった1コマだけ AO 付き（2026-12-18。毎コマ AO で Envy が重かった）
+      if (live) { draw(false); requestAnimationFrame(animate); } else full();
     }
     function setStep(i, drop) {
       finishAnim();
@@ -365,6 +366,7 @@ if (!LM) try {
 
 function resize() {
   const w = host.clientWidth, h = host.clientHeight;
+  curPR = PR; renderer.setPixelRatio(PR);
   renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix();
   if (composer) { composer.setPixelRatio(PR); composer.setSize(w, h); }
 }
@@ -374,11 +376,36 @@ window.__w3d = { THREE, scene, renderer, camera, controls };   // 調整用
 // 描くのは動いたときだけ。予約は常に 1 つ（tick の中の controls.update() が 'change' を出して kick() を呼ぶので、
 // tick の間は frame を立てたままにする。先に null にすると予約が倍々に増え、1 コマに 128 回描いていた）
 let moving = false, frame = null, still = null;
-function draw(full) { if (full && composer) composer.render(); else renderer.render(scene, camera); }
+// 動かしている間の細かさ（2026-12-18）。遅い GPU（Envy の内蔵 Vega 10 で 89 万面が重かった）では
+// コマの間隔を測り、動かしている間だけ 1 倍 → 0.75 倍へ落とす。止まった絵（AO 付き）はいつも PR で描く。
+// 速い端末は段 0 のまま＝今までと同じ。落とした段は localStorage に覚え、次に開いたときもそこから始める
+const MOVE_PR = [PR, Math.min(PR, 1), Math.min(PR, 0.75)];
+let lvl = Math.min(MOVE_PR.length - 1, +(localStorage.getItem('w3d_move_lvl') || 0) || 0), lastF = 0, ft = [];
+function applyPR(p) {
+  if (p === curPR) return;
+  curPR = p; renderer.setPixelRatio(p); renderer.setSize(host.clientWidth, host.clientHeight);
+}
+function draw(full) {
+  applyPR(full ? PR : MOVE_PR[lvl]);
+  if (full && composer) composer.render(); else renderer.render(scene, camera);
+}
+function measure() {
+  const now = performance.now();
+  if (lastF && now - lastF < 250) {
+    ft.push(now - lastF);
+    if (ft.length >= 12) {
+      const med = ft.sort((a, b) => a - b)[6]; ft = [];
+      if (med > 28 && lvl < MOVE_PR.length - 1) { lvl++; try { localStorage.setItem('w3d_move_lvl', lvl); } catch (e) {} }
+    }
+  }
+  lastF = now;
+}
 function tick() {
   const changed = controls.update();          // 慣性で動いている間は true
+  measure();
   draw(false);
   frame = (changed || moving) ? requestAnimationFrame(tick) : null;
+  if (frame === null) lastF = 0;              // 止まっていた時間をコマの間隔に数えない
   clearTimeout(still); still = setTimeout(() => { if (frame === null) draw(true); }, 150);
 }
 function kick() { if (frame === null) frame = requestAnimationFrame(tick); }
